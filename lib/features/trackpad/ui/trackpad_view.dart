@@ -23,17 +23,20 @@ class _TrackpadViewState extends ConsumerState<TrackpadView> {
 
   double? _micDragX;
   bool _isMicOnRight = false;
+  late final AirMouseNotifier _airMouseNotifier;
+
+  @override
+  void initState() {
+    super.initState();
+    _airMouseNotifier = ref.read(airMouseProvider.notifier);
+  }
 
   @override
   void dispose() {
     _cursorsNotifier.dispose();
     _pathsNotifier.dispose();
     // Ensure Air Mouse stops when leaving trackpad view if it was left ON
-    final airMouseNotifier = ref.read(airMouseProvider.notifier);
-    if (ref.read(airMouseProvider).isClutchEngaged) {
-      airMouseNotifier.releaseClutch();
-      airMouseNotifier.sendModeDisabled();
-    }
+    _airMouseNotifier.stopIfEngaged();
     super.dispose();
   }
 
@@ -210,6 +213,50 @@ class _TrackpadViewState extends ConsumerState<TrackpadView> {
               ),
             ),
           ),
+
+          // Live Speech-to-Text Overlay (Centered)
+          if (dictationState.isListening)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    constraints: BoxConstraints(
+                      maxWidth: screenWidth * 0.82,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 20,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      dictationState.lastWords.trim().isEmpty
+                          ? '...'
+                          : dictationState.lastWords,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
 
           // Smart Directive Button (Copy/Paste)
           const SmartDirectiveWidget(),

@@ -45,6 +45,7 @@ dependencies:
   speech_to_text: ^7.3.0
   permission_handler: ^12.0.1
   sensors_plus: ^6.1.1
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:

@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 
 class DictationChannel {
   static const MethodChannel _channel = MethodChannel(

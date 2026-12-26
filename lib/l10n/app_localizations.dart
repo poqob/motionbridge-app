@@ -297,6 +297,246 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Widgets'**
   String get widgets;
+
+  /// No description provided for @connectedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected: {host}'**
+  String connectedTo(Object host);
+
+  /// No description provided for @disconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get disconnect;
+
+  /// No description provided for @forgetNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget Host'**
+  String get forgetNetwork;
+
+  /// No description provided for @waitingDesktopApproval.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Desktop Approval...'**
+  String get waitingDesktopApproval;
+
+  /// No description provided for @waitingDesktopApprovalDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for approval on\ndesktop application...'**
+  String get waitingDesktopApprovalDetail;
+
+  /// No description provided for @searchingNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching Network...'**
+  String get searchingNetwork;
+
+  /// No description provided for @notConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Not Connected'**
+  String get notConnected;
+
+  /// No description provided for @noHostsFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No devices found on network.\nEnsure desktop app is running or connect via QR / IP.'**
+  String get noHostsFound;
+
+  /// No description provided for @connect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get connect;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @scanQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR'**
+  String get scanQr;
+
+  /// No description provided for @manualConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual IP'**
+  String get manualConnect;
+
+  /// No description provided for @ipAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'IP Address'**
+  String get ipAddress;
+
+  /// No description provided for @wsPort.
+  ///
+  /// In en, this message translates to:
+  /// **'WebSocket Port'**
+  String get wsPort;
+
+  /// No description provided for @udpPort.
+  ///
+  /// In en, this message translates to:
+  /// **'UDP Data Port'**
+  String get udpPort;
+
+  /// No description provided for @invalidQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid MotionBridge QR code'**
+  String get invalidQr;
+
+  /// No description provided for @connectionRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection rejected: {reason}'**
+  String connectionRejected(Object reason);
+
+  /// No description provided for @airMouseActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Air Mouse Active'**
+  String get airMouseActive;
+
+  /// No description provided for @touchToActivate.
+  ///
+  /// In en, this message translates to:
+  /// **'Touch & hold to activate'**
+  String get touchToActivate;
+
+  /// No description provided for @gyroNotAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Gyroscope not available'**
+  String get gyroNotAvailable;
+
+  /// No description provided for @leftClick.
+  ///
+  /// In en, this message translates to:
+  /// **'Left Click'**
+  String get leftClick;
+
+  /// No description provided for @rightClick.
+  ///
+  /// In en, this message translates to:
+  /// **'Right Click'**
+  String get rightClick;
+
+  /// No description provided for @sendText.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Text'**
+  String get sendText;
+
+  /// No description provided for @typeTextHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type text to send to desktop...'**
+  String get typeTextHint;
+
+  /// No description provided for @send.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get send;
+
+  /// No description provided for @mute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get mute;
+
+  /// No description provided for @mutedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'MUTED'**
+  String get mutedLabel;
+
+  /// No description provided for @permissions.
+  ///
+  /// In en, this message translates to:
+  /// **'Permissions'**
+  String get permissions;
+
+  /// No description provided for @microphonePermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone (Dictation)'**
+  String get microphonePermission;
+
+  /// No description provided for @cameraPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera (QR Scanner)'**
+  String get cameraPermission;
+
+  /// No description provided for @mediaAccessPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Media & Notification Access'**
+  String get mediaAccessPermission;
+
+  /// No description provided for @mediaAccessDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Share currently playing track and cover art with desktop'**
+  String get mediaAccessDescription;
+
+  /// No description provided for @mediaAccessDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Share Playing Media?'**
+  String get mediaAccessDialogTitle;
+
+  /// No description provided for @mediaAccessDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'To display the currently playing song and cover art on your desktop, MotionBridge needs Android Notification Access permission.'**
+  String get mediaAccessDialogBody;
+
+  /// No description provided for @grantPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Grant Permission'**
+  String get grantPermission;
+
+  /// No description provided for @later.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get later;
+
+  /// No description provided for @granted.
+  ///
+  /// In en, this message translates to:
+  /// **'Granted'**
+  String get granted;
+
+  /// No description provided for @notGranted.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get notGranted;
+
+  /// No description provided for @pressBackAgainToExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Press back again to exit'**
+  String get pressBackAgainToExit;
+
+  /// No description provided for @nowPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Playing'**
+  String get nowPlaying;
 }
 
 class _AppLocalizationsDelegate

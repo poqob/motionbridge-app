@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:motion_bridge/constants/app_haptics.dart';
 import 'package:motion_bridge/l10n/app_localizations.dart';
 import 'package:motion_bridge/utils/network_manager.dart';
 import '../logic/air_mouse_provider.dart';
-import '../../settings/logic/settings_provider.dart';
 
 class AirMouseView extends ConsumerStatefulWidget {
   const AirMouseView({super.key});
@@ -14,17 +14,17 @@ class AirMouseView extends ConsumerStatefulWidget {
 }
 
 class _AirMouseViewState extends ConsumerState<AirMouseView> {
+  late final AirMouseNotifier _airMouseNotifier;
+
   @override
   void initState() {
     super.initState();
+    _airMouseNotifier = ref.read(airMouseProvider.notifier);
     if (kDebugMode) {
       print('[AirMouseView] initState called');
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (kDebugMode) {
-        print('[AirMouseView] Sending AM_MODE enabled=true');
-      }
-      ref.read(airMouseProvider.notifier).sendModeEnabled();
+      _airMouseNotifier.sendModeEnabled();
     });
   }
 
@@ -33,23 +33,8 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
     if (kDebugMode) {
       print('[AirMouseView] dispose - Sending AM_MODE enabled=false');
     }
-    ref.read(airMouseProvider.notifier).sendModeDisabled();
+    _airMouseNotifier.sendModeDisabled();
     super.dispose();
-  }
-
-  DeviceOrientation _getOrientation(BuildContext context) {
-    final orientation = MediaQuery.orientationOf(context);
-    if (orientation == Orientation.landscape) {
-      final isLandscapeLeft =
-          MediaQuery.of(context).size.width >
-              MediaQuery.of(context).size.height &&
-          MediaQuery.of(context).viewPadding.left >
-              MediaQuery.of(context).viewPadding.right;
-      return isLandscapeLeft
-          ? DeviceOrientation.landscapeLeft
-          : DeviceOrientation.landscapeRight;
-    }
-    return DeviceOrientation.portrait;
   }
 
   @override
@@ -58,17 +43,12 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final loc = AppLocalizations.of(context)!;
-    final currentOrientation = _getOrientation(context);
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(airMouseProvider.notifier).updateOrientation(currentOrientation);
+      _airMouseNotifier.syncDeviceOrientation(isLandscape: isLandscape);
     });
-
-    if (kDebugMode) {
-      print(
-        '[AirMouseView] Build - clutch: ${airMouseState.isClutchEngaged}, orientation: $currentOrientation',
-      );
-    }
 
     final bgColor = isDark ? Colors.black : Colors.white;
 
@@ -77,24 +57,9 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
       body: Stack(
         children: [
           Listener(
-            onPointerDown: (event) {
-              if (kDebugMode) {
-                print('[AirMouseView] onPointerDown');
-              }
-              ref.read(airMouseProvider.notifier).engageClutch();
-            },
-            onPointerUp: (event) {
-              if (kDebugMode) {
-                print('[AirMouseView] onPointerUp');
-              }
-              ref.read(airMouseProvider.notifier).releaseClutch();
-            },
-            onPointerCancel: (event) {
-              if (kDebugMode) {
-                print('[AirMouseView] onPointerCancel');
-              }
-              ref.read(airMouseProvider.notifier).releaseClutch();
-            },
+            onPointerDown: (_) => _airMouseNotifier.engageClutch(),
+            onPointerUp: (_) => _airMouseNotifier.releaseClutch(),
+            onPointerCancel: (_) => _airMouseNotifier.releaseClutch(),
             child: Container(
               color: Colors.transparent,
               width: double.infinity,
@@ -103,60 +68,66 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
           ),
 
           Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  airMouseState.isClutchEngaged
-                      ? Icons.pan_tool_rounded
-                      : Icons.air_rounded,
-                  size: 80,
-                  color: airMouseState.isClutchEngaged
-                      ? theme.colorScheme.primary
-                      : (isDark ? Colors.white24 : Colors.black26),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  airMouseState.isClutchEngaged
-                      ? 'Air Mouse Active'
-                      : 'Touch to activate',
-                  style: TextStyle(
+            child: IgnorePointer(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    airMouseState.isClutchEngaged
+                        ? Icons.pan_tool_rounded
+                        : Icons.air_rounded,
+                    size: 80,
                     color: airMouseState.isClutchEngaged
                         ? theme.colorScheme.primary
-                        : (isDark ? Colors.white38 : Colors.black38),
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
+                        : (isDark ? Colors.white24 : Colors.black26),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Mode: ${currentOrientation.name}',
-                  style: TextStyle(
-                    color: isDark ? Colors.white24 : Colors.black26,
-                    fontSize: 12,
-                  ),
-                ),
-                if (!airMouseState.isGyroscopeAvailable) ...[
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      'Gyroscope not available',
-                      style: TextStyle(color: Colors.orange, fontSize: 12),
+                  const SizedBox(height: 24),
+                  Text(
+                    airMouseState.isClutchEngaged
+                        ? loc.airMouseActive
+                        : loc.touchToActivate,
+                    style: TextStyle(
+                      color: airMouseState.isClutchEngaged
+                          ? theme.colorScheme.primary
+                          : (isDark ? Colors.white38 : Colors.black38),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    airMouseState.orientation.name,
+                    style: TextStyle(
+                      color: isDark ? Colors.white24 : Colors.black26,
+                      fontSize: 12,
+                    ),
+                  ),
+                  if (!airMouseState.isGyroscopeAvailable) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        loc.gyroNotAvailable,
+                        style: const TextStyle(
+                          color: Colors.orange,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
 
+          // Top Left Status
           SafeArea(
             child: Align(
               alignment: Alignment.topLeft,
@@ -164,7 +135,7 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
                 padding: const EdgeInsets.all(20.0),
                 child: StreamBuilder<NetworkConnectionState>(
                   stream: NetworkManager().connectionStateStream,
-                  initialData: NetworkConnectionState.disconnected,
+                  initialData: NetworkManager().currentState,
                   builder: (context, snapshot) {
                     final status = snapshot.data;
                     Color color = Colors.redAccent;
@@ -198,7 +169,18 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
                       ),
                       child: IconButton(
                         icon: Icon(picon, color: color),
-                        onPressed: () {},
+                        onPressed: () {
+                          final host = NetworkManager().activeHost;
+                          final msg = host != null
+                              ? loc.connectedTo(host.hostName)
+                              : loc.notConnected;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(msg),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
                       ),
                     );
                   },
@@ -207,6 +189,7 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
             ),
           ),
 
+          // Top Right Back
           SafeArea(
             child: Align(
               alignment: Alignment.topRight,
@@ -231,6 +214,55 @@ class _AirMouseViewState extends ConsumerState<AirMouseView> {
                     color: isDark ? Colors.white : Colors.black,
                     onPressed: () => Navigator.pop(context),
                   ),
+                ),
+              ),
+            ),
+          ),
+
+          // Bottom Left/Right Click Buttons
+          SafeArea(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 56,
+                        child: FilledButton.tonal(
+                          onPressed: () {
+                            AppHaptics.mediumImpact();
+                            _airMouseNotifier.leftClick();
+                          },
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(loc.leftClick),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: SizedBox(
+                        height: 56,
+                        child: FilledButton.tonal(
+                          onPressed: () {
+                            AppHaptics.mediumImpact();
+                            _airMouseNotifier.rightClick();
+                          },
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(loc.rightClick),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

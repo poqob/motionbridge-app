@@ -1,35 +1,25 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'utils/device_telemetry_service.dart';
 import 'utils/network_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:motion_bridge/l10n/app_localizations.dart';
 import 'constants/app_theme.dart';
+import 'features/discovery/ui/qr_scanner_view.dart';
 import 'features/trackpad/ui/trackpad_view.dart';
 import 'features/dimmer/ui/dimmer_view.dart';
 import 'features/settings/logic/settings_provider.dart';
 import 'features/settings/ui/settings_view.dart';
 import 'features/dimmer/ui/dimmer_slider.dart';
-import 'features/volume/ui/volume_view.dart';
 import 'features/volume/ui/volume_slider.dart';
-import 'features/media/ui/media_view.dart';
+import 'features/media/logic/media_provider.dart';
 import 'features/media/ui/media_card.dart';
 import 'features/widgets/ui/widgets_section.dart';
+import 'features/air_mouse/logic/air_mouse_provider.dart';
 import 'features/air_mouse/ui/air_mouse_view.dart';
-
-enum InputMode { trackpad, dimmer, volume, media }
-
-final inputModeProvider = NotifierProvider<InputModeNotifier, InputMode>(() {
-  return InputModeNotifier();
-});
-
-class InputModeNotifier extends Notifier<InputMode> {
-  @override
-  InputMode build() => InputMode.trackpad;
-
-  void setMode(InputMode newMode) {
-    state = newMode;
-  }
-}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,13 +57,82 @@ class MotionScreen extends ConsumerStatefulWidget {
   ConsumerState<MotionScreen> createState() => _MotionScreenState();
 }
 
-class _MotionScreenState extends ConsumerState<MotionScreen> {
+class _MotionScreenState extends ConsumerState<MotionScreen>
+    with WidgetsBindingObserver {
   bool _showLandscapeDimmer = false;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  StreamSubscription<String>? _errorSub;
+  Timer? _telemetryTimer;
+  DateTime? _lastBackPressTime;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _errorSub = NetworkManager().errorStream.listen((reason) {
+      if (!mounted) return;
+      final loc = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(loc.connectionRejected(reason)),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    });
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(DeviceTelemetryService.pushTelemetryNow());
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_maybePromptMediaAccess());
+    });
+  }
+
+  Future<void> _maybePromptMediaAccess() async {
+    if (!Platform.isAndroid) return;
+    final prefs = await SharedPreferences.getInstance();
+    final prompted = prefs.getBool('media_permission_prompted') ?? false;
+    if (prompted) return;
+
+    final granted = await DeviceTelemetryService.isMediaAccessGranted();
+    await prefs.setBool('media_permission_prompted', true);
+    if (granted || !mounted) return;
+
+    final loc = AppLocalizations.of(context)!;
+    final accept = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(loc.mediaAccessDialogTitle),
+        content: Text(loc.mediaAccessDialogBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(loc.later),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(loc.grantPermission),
+          ),
+        ],
+      ),
+    );
+    if (accept == true) {
+      await DeviceTelemetryService.openNotificationListenerSettings();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(DeviceTelemetryService.pushTelemetryNow());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _telemetryTimer?.cancel();
+    _errorSub?.cancel();
+    super.dispose();
   }
 
   void _showDeviceDiscovery(BuildContext context) {
@@ -100,8 +159,7 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
     }
   }
 
-  void _showControllersMenu(BuildContext context) {
-    final currentMode = ref.read(inputModeProvider);
+  void _showControlHubSheet(BuildContext context) {
     final theme = Theme.of(context);
     final loc = AppLocalizations.of(context)!;
 
@@ -110,107 +168,390 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        final isLandscape =
-            MediaQuery.orientationOf(context) == Orientation.landscape;
-
-        final menuContent = Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              loc.controllers,
-              style: theme.textTheme.displayMedium?.copyWith(fontSize: 14),
-            ),
-            const SizedBox(height: 24),
-            _MenuTile(
-              title: loc.trackpad,
-              icon: Icons.touch_app_rounded,
-              isSelected: currentMode == InputMode.trackpad,
-              onTap: () {
-                ref
-                    .read(inputModeProvider.notifier)
-                    .setMode(InputMode.trackpad);
-                Navigator.pop(context);
-              },
-            ),
-            _MenuTile(
-              title: loc.dimmer,
-              icon: Icons.blur_on_rounded,
-              isSelected: currentMode == InputMode.dimmer,
-              onTap: () {
-                ref.read(inputModeProvider.notifier).setMode(InputMode.dimmer);
-                Navigator.pop(context);
-              },
-            ),
-            _MenuTile(
-              title: loc.volume,
-              icon: Icons.volume_up_rounded,
-              isSelected: currentMode == InputMode.volume,
-              onTap: () {
-                ref.read(inputModeProvider.notifier).setMode(InputMode.volume);
-                Navigator.pop(context);
-              },
-            ),
-            _MenuTile(
-              title: loc.media,
-              icon: Icons.play_circle_outline_rounded,
-              isSelected: currentMode == InputMode.media,
-              onTap: () {
-                ref.read(inputModeProvider.notifier).setMode(InputMode.media);
-                Navigator.pop(context);
-              },
-            ),
-            _MenuTile(
-              title: loc.airMouse,
-              icon: Icons.air_rounded,
-              isSelected: false,
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AirMouseView()),
-                );
-              },
-            ),
-            const Divider(height: 32),
-            _MenuTile(
-              title: loc.settings,
-              icon: Icons.settings_rounded,
-              isSelected: false,
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SettingsView()),
-                );
-              },
-            ),
-            const SizedBox(height: 48),
-          ],
-        );
-
         return Container(
-          height: isLandscape ? MediaQuery.sizeOf(ctx).height * 0.9 : null,
           decoration: BoxDecoration(
             color: theme.colorScheme.surface.withValues(alpha: 0.95),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
           ),
-          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-          child: isLandscape
-              ? SafeArea(
-                  maintainBottomViewPadding: true,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Expanded(flex: 3, child: _ClipboardViewer()),
-                      const SizedBox(width: 24),
-                      Expanded(
-                        flex: 2,
-                        child: SingleChildScrollView(child: menuContent),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 26),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 18),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.22,
                       ),
-                    ],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                )
-              : menuContent,
+
+                  // Row 1 (Top): 2x2 Action Dock + Full-height Clipboard
+                  SizedBox(
+                    height: 188,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: Consumer(
+                            builder: (context, ref, _) {
+                              final isAirMouseOn = ref
+                                  .watch(airMouseProvider)
+                                  .isClutchEngaged;
+                              return Column(
+                                children: [
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: _DockActionTile(
+                                            icon: Icons.air_rounded,
+                                            label: loc.airMouse,
+                                            active: isAirMouseOn,
+                                            onTap: () async {
+                                              final notifier = ref.read(
+                                                airMouseProvider.notifier,
+                                              );
+                                              if (isAirMouseOn) {
+                                                notifier.releaseClutch();
+                                                notifier.sendModeDisabled();
+                                              } else {
+                                                await notifier
+                                                    .syncDeviceOrientation(
+                                                      isLandscape: false,
+                                                    );
+                                                notifier.sendModeEnabled();
+                                                notifier.engageClutch();
+                                              }
+                                            },
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: _DockActionTile(
+                                            icon: Icons.lock_rounded,
+                                            label: loc.lockScreen,
+                                            onTap: () => NetworkManager()
+                                                .sendLockScreen(),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: _DockActionTile(
+                                            icon: Icons.restart_alt_rounded,
+                                            label: loc.reboot,
+                                            onTap: () =>
+                                                NetworkManager().sendReboot(),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: _DockActionTile(
+                                            icon: Icons
+                                                .power_settings_new_rounded,
+                                            label: loc.powerOff,
+                                            destructive: true,
+                                            onTap: () =>
+                                                NetworkManager().sendPowerOff(),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          flex: 6,
+                          child: _ClipboardViewer(compact: true),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Row 2 (Middle): Sleek Media Box
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final desktopMedia = ref.watch(desktopMediaProvider);
+                      final hasMedia =
+                          desktopMedia.isActive &&
+                          desktopMedia.title.isNotEmpty;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Row(
+                          children: [
+                            if (hasMedia && desktopMedia.artworkBytes != null)
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(
+                                  desktopMedia.artworkBytes!,
+                                  width: 48,
+                                  height: 48,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                            else
+                              Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(
+                                  Icons.music_note_rounded,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (hasMedia && desktopMedia.isPlaying)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF30D158),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          loc.nowPlaying,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                color: const Color(0xFF30D158),
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  Text(
+                                    hasMedia ? desktopMedia.title : loc.media,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (hasMedia &&
+                                      desktopMedia.artist != null &&
+                                      desktopMedia.artist!.isNotEmpty)
+                                    Text(
+                                      desktopMedia.artist!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  iconSize: 24,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.skip_previous_rounded),
+                                  onPressed: () => mediaController.previous(),
+                                ),
+                                IconButton(
+                                  iconSize: 30,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    hasMedia && desktopMedia.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                                  onPressed: () {
+                                    if (hasMedia && desktopMedia.isPlaying) {
+                                      mediaController.pause();
+                                    } else {
+                                      mediaController.play();
+                                    }
+                                  },
+                                ),
+                                IconButton(
+                                  iconSize: 24,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.skip_next_rounded),
+                                  onPressed: () => mediaController.next(),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Row 3 (Bottom): 3 Utility Buttons on Left + Wide Horizontal Sliders on Right
+                  SizedBox(
+                    height: 142,
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 52,
+                          child: Consumer(
+                            builder: (context, ref, _) {
+                              final isAutoDim = ref
+                                  .watch(dimmerProvider)
+                                  .isAuto;
+                              return Column(
+                                children: [
+                                  Expanded(
+                                    child: Material(
+                                      color: isAutoDim
+                                          ? theme.colorScheme.primaryContainer
+                                          : theme
+                                                .colorScheme
+                                                .surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(16),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () => ref
+                                            .read(dimmerProvider.notifier)
+                                            .toggleAuto(!isAutoDim),
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.brightness_auto_rounded,
+                                            size: 20,
+                                            color: isAutoDim
+                                                ? theme
+                                                      .colorScheme
+                                                      .onPrimaryContainer
+                                                : theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Expanded(
+                                    child: Material(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(16),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const AirMouseView(),
+                                            ),
+                                          );
+                                        },
+                                        child: const Center(
+                                          child: Icon(
+                                            Icons.open_in_full_rounded,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Expanded(
+                                    child: Material(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(16),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const SettingsView(),
+                                            ),
+                                          );
+                                        },
+                                        child: const Center(
+                                          child: Icon(
+                                            Icons.settings_rounded,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            children: const [
+                              DimmerSlider(
+                                width: double.infinity,
+                                height: 65,
+                                axis: Axis.horizontal,
+                              ),
+                              SizedBox(height: 12),
+                              VolumeSlider(
+                                width: double.infinity,
+                                height: 65,
+                                axis: Axis.horizontal,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
@@ -219,8 +560,15 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(dimmerProvider, (p, n) {});
+    ref.listen(desktopMediaProvider, (p, n) {});
 
     ref.listen(settingsProvider, (prev, next) {
+      if (next.deviceName.isNotEmpty) {
+        NetworkManager().deviceName = next.deviceName;
+      }
+      if (next.deviceId.isNotEmpty) {
+        NetworkManager().deviceId = next.deviceId;
+      }
       if (next.deviceName.isNotEmpty && next.deviceId.isNotEmpty) {
         NetworkManager().startDiscovery(
           name: next.deviceName,
@@ -229,72 +577,126 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
       }
     });
 
-    final mode = ref.watch(inputModeProvider);
     final theme = Theme.of(context);
+    final loc = AppLocalizations.of(context)!;
     final isDark = theme.brightness == Brightness.dark;
 
     final bool isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
-    Widget activeView = switch (mode) {
-      InputMode.trackpad => const TrackpadView(key: ValueKey('trackpad')),
-      InputMode.dimmer => const DimmerView(key: ValueKey('dimmer')),
-      InputMode.volume => const VolumeView(key: ValueKey('volume')),
-      InputMode.media => const MediaView(key: ValueKey('media')),
-    };
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
 
-    return Scaffold(
-      key: _scaffoldKey,
-      drawer: isLandscape
-          ? const Drawer(child: SafeArea(child: _DeviceDiscoveryContent()))
-          : null,
-      body: Stack(
-        children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 600),
-            switchInCurve: Curves.easeOutExpo,
-            switchOutCurve: Curves.easeInCirc,
-            child: activeView,
-          ),
+        if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+          _scaffoldKey.currentState?.closeDrawer();
+          return;
+        }
+        if (isLandscape && _showLandscapeDimmer) {
+          setState(() {
+            _showLandscapeDimmer = false;
+          });
+          return;
+        }
 
-          // Floating Dimmer Overlay for Landscape
-          if (isLandscape && mode == InputMode.trackpad)
-            Positioned(
-              right: 80, // slightly left of the menu button
-              top: 40,
-              bottom: 40,
-              child: IgnorePointer(
-                ignoring: !_showLandscapeDimmer,
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                  opacity: _showLandscapeDimmer ? 1.0 : 0.0,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 250, // Clipboard Container Width
-                        child: const _ClipboardViewer(),
-                      ),
-                      const SizedBox(width: 24),
-                      const WidgetsSection(),
-                      const SizedBox(width: 24),
-                      const MediaCard(),
-                      const SizedBox(width: 24),
-                      DimmerSlider(
-                        width: 100,
-                        height: MediaQuery.of(context).size.height * 0.7,
-                      ),
-                      const SizedBox(width: 24),
-                      VolumeSlider(
-                        width: 60,
-                        height: MediaQuery.of(context).size.height * 0.7,
-                      ),
-                    ],
+        final now = DateTime.now();
+        if (_lastBackPressTime != null &&
+            now.difference(_lastBackPressTime!) < const Duration(seconds: 2)) {
+          SystemNavigator.pop();
+          return;
+        }
+
+        _lastBackPressTime = now;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(loc.pressBackAgainToExit),
+              duration: const Duration(seconds: 2),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          );
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: isLandscape
+            ? const Drawer(child: SafeArea(child: _DeviceDiscoveryContent()))
+            : null,
+        body: Stack(
+          children: [
+            const TrackpadView(),
+
+            // Floating Control Center Overlay for Landscape (blocks Trackpad & Mic FAB underneath)
+            if (isLandscape)
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !_showLandscapeDimmer,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeInOut,
+                    opacity: _showLandscapeDimmer ? 1.0 : 0.0,
+                    child: Stack(
+                      children: [
+                        // Modal scrim blocking touches to Trackpad & Mic FAB behind menu
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            setState(() {
+                              _showLandscapeDimmer = false;
+                            });
+                          },
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        SafeArea(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 16, 84, 16),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                reverse: true,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 240,
+                                      child: _ClipboardViewer(),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    const WidgetsSection(),
+                                    const SizedBox(width: 14),
+                                    const MediaCard(),
+                                    const SizedBox(width: 14),
+                                    DimmerSlider(
+                                      width: 84,
+                                      height:
+                                          MediaQuery.of(context).size.height *
+                                          0.72,
+                                    ),
+                                    const SizedBox(width: 14),
+                                    VolumeSlider(
+                                      width: 60,
+                                      height:
+                                          MediaQuery.of(context).size.height *
+                                          0.72,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
 
           // Top Left Device Discovery Button
           SafeArea(
@@ -375,12 +777,12 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
                     ),
                     color: theme.colorScheme.onSurface,
                     onPressed: () {
-                      if (isLandscape && mode == InputMode.trackpad) {
+                      if (isLandscape) {
                         setState(() {
                           _showLandscapeDimmer = !_showLandscapeDimmer;
                         });
                       } else {
-                        _showControllersMenu(context);
+                        _showControlHubSheet(context);
                       }
                     },
                   ),
@@ -390,44 +792,6 @@ class _MotionScreenState extends ConsumerState<MotionScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MenuTile extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _MenuTile({
-    required this.title,
-    required this.icon,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = isSelected
-        ? theme.colorScheme.onSurface
-        : theme.textTheme.labelMedium?.color ?? Colors.grey;
-
-    return ListTile(
-      onTap: onTap,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      tileColor: isSelected
-          ? theme.colorScheme.secondary.withValues(alpha: 0.3)
-          : Colors.transparent,
-      leading: Icon(icon, color: color),
-      title: Text(
-        title,
-        style: TextStyle(
-          color: color,
-          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-          letterSpacing: 1.0,
-        ),
       ),
     );
   }
@@ -442,9 +806,76 @@ class _DeviceDiscoveryContent extends StatefulWidget {
 }
 
 class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
+  Future<void> _showManualConnectDialog(BuildContext context) async {
+    final loc = AppLocalizations.of(context)!;
+    final ipCtrl = TextEditingController();
+    final wsCtrl = TextEditingController(text: '44445');
+    final udpCtrl = TextEditingController(text: '44444');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(loc.manualConnect),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ipCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: loc.ipAddress,
+                hintText: '192.168.1.42',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: wsCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: loc.wsPort),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: udpCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: loc.udpPort),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(loc.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(loc.connect),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && ipCtrl.text.trim().isNotEmpty) {
+      await NetworkManager().connectManual(
+        ip: ipCtrl.text.trim(),
+        wsPort: int.tryParse(wsCtrl.text.trim()) ?? 44445,
+        dataPort: int.tryParse(udpCtrl.text.trim()) ?? 44444,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final loc = AppLocalizations.of(context)!;
 
     return StreamBuilder<NetworkConnectionState>(
       stream: NetworkManager().connectionStateStream,
@@ -466,11 +897,14 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                     size: 20,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    "Bağlı: ${activeHost.hostName}",
-                    style: theme.textTheme.displayMedium?.copyWith(
-                      fontSize: 16,
-                      color: const Color(0xFF4CAF50),
+                  Flexible(
+                    child: Text(
+                      loc.connectedTo(activeHost.hostName),
+                      style: theme.textTheme.displayMedium?.copyWith(
+                        fontSize: 16,
+                        color: const Color(0xFF4CAF50),
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -491,7 +925,6 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                     ),
                     onPressed: () {
                       NetworkManager().disconnect();
-                      // The StreamBuilder will automatically rebuild the UI
                       if (Scaffold.maybeOf(context)?.isDrawerOpen == true) {
                         Navigator.of(context).pop();
                       } else if (ModalRoute.of(context)?.isCurrent != true) {
@@ -499,7 +932,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                       }
                     },
                     icon: const Icon(Icons.link_off),
-                    label: const Text("Bağlantıyı Kes"),
+                    label: Text(loc.disconnect),
                   ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -515,7 +948,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                       }
                     },
                     icon: const Icon(Icons.delete_forever),
-                    label: const Text("Ağı Unut"),
+                    label: Text(loc.forgetNetwork),
                   ),
                 ],
               ),
@@ -539,24 +972,27 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                   size: 20,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  status == NetworkConnectionState.waitingApproval
-                      ? "Masaüstünde Onay Bekleniyor..."
-                      : (status == NetworkConnectionState.disconnected
-                            ? "Bağlı Değil"
-                            : "Ağ Aranıyor..."),
-                  style: theme.textTheme.displayMedium?.copyWith(
-                    fontSize: 16,
-                    color: status == NetworkConnectionState.waitingApproval
-                        ? Colors.blueAccent
+                Flexible(
+                  child: Text(
+                    status == NetworkConnectionState.waitingApproval
+                        ? loc.waitingDesktopApproval
                         : (status == NetworkConnectionState.disconnected
-                              ? Colors.red
-                              : Colors.orange),
+                              ? loc.notConnected
+                              : loc.searchingNetwork),
+                    style: theme.textTheme.displayMedium?.copyWith(
+                      fontSize: 16,
+                      color: status == NetworkConnectionState.waitingApproval
+                          ? Colors.blueAccent
+                          : (status == NetworkConnectionState.disconnected
+                                ? Colors.red
+                                : Colors.orange),
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],
             ),
-            const Divider(height: 32),
+            const Divider(height: 24),
             Expanded(
               child: status == NetworkConnectionState.waitingApproval
                   ? Center(
@@ -566,7 +1002,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                           const CircularProgressIndicator(),
                           const SizedBox(height: 24),
                           Text(
-                            "Masaüstü Kullanıcısından\nBağlantı Onayı Bekleniyor...",
+                            loc.waitingDesktopApprovalDetail,
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyLarge?.copyWith(
                               fontWeight: FontWeight.bold,
@@ -581,7 +1017,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                               NetworkManager().disconnect();
                             },
                             icon: const Icon(Icons.close),
-                            label: const Text("İptal Et"),
+                            label: Text(loc.cancel),
                           ),
                         ],
                       ),
@@ -594,7 +1030,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                         if (hosts.isEmpty) {
                           return Center(
                             child: Text(
-                              "Ağda cihaz bulunamadı.\nMasaüstü uygulamanızın açık olduğuna emin olun.",
+                              loc.noHostsFound,
                               textAlign: TextAlign.center,
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: Colors.grey,
@@ -631,7 +1067,7 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                                   ),
                                 ),
                                 icon: const Icon(Icons.link, size: 18),
-                                label: const Text("Bağlan"),
+                                label: Text(loc.connect),
                                 onPressed: () {
                                   NetworkManager().connectToHost(host);
                                 },
@@ -645,6 +1081,34 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
                       },
                     ),
             ),
+            if (status != NetworkConnectionState.waitingApproval) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const QrScannerView(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                      label: Text(loc.scanQr),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showManualConnectDialog(context),
+                      icon: const Icon(Icons.edit_location_alt_rounded, size: 18),
+                      label: Text(loc.manualConnect),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         );
       },
@@ -652,8 +1116,73 @@ class _DeviceDiscoveryContentState extends State<_DeviceDiscoveryContent> {
   }
 }
 
+class _DockActionTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final bool destructive;
+
+  const _DockActionTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.destructive = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final Color bgColor;
+    final Color fgColor;
+
+    if (active) {
+      bgColor = theme.colorScheme.primaryContainer;
+      fgColor = theme.colorScheme.onPrimaryContainer;
+    } else if (destructive) {
+      bgColor = theme.colorScheme.errorContainer;
+      fgColor = theme.colorScheme.onErrorContainer;
+    } else {
+      bgColor = theme.colorScheme.surfaceContainerHighest;
+      fgColor = theme.colorScheme.onSurfaceVariant;
+    }
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22, color: fgColor),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: fgColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ClipboardViewer extends StatefulWidget {
-  const _ClipboardViewer();
+  final bool compact;
+
+  const _ClipboardViewer({this.compact = false});
 
   @override
   State<_ClipboardViewer> createState() => _ClipboardViewerState();
@@ -713,12 +1242,12 @@ class _ClipboardViewerState extends State<_ClipboardViewer>
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.secondary.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(widget.compact ? 20 : 24),
         border: Border.all(
           color: theme.colorScheme.secondary.withValues(alpha: 0.3),
         ),
       ),
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(widget.compact ? 10 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -726,23 +1255,27 @@ class _ClipboardViewerState extends State<_ClipboardViewer>
             children: [
               Icon(
                 Icons.content_paste_rounded,
+                size: widget.compact ? 16 : 22,
                 color: theme.colorScheme.secondary,
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: widget.compact ? 6 : 8),
               Expanded(
                 child: Text(
                   loc.clipboardHistory,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.secondary,
-                  ),
+                  style: (widget.compact
+                          ? theme.textTheme.labelMedium
+                          : theme.textTheme.titleMedium)
+                      ?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.secondary,
+                      ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               IconButton(
                 icon: Icon(
                   Icons.refresh_rounded,
-                  size: 20,
+                  size: widget.compact ? 16 : 20,
                   color: theme.colorScheme.secondary,
                 ),
                 onPressed: _checkClipboard,
@@ -752,7 +1285,7 @@ class _ClipboardViewerState extends State<_ClipboardViewer>
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: widget.compact ? 8 : 16),
           Expanded(
             child: _history.isEmpty
                 ? Center(

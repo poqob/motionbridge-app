@@ -108,4 +108,132 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get widgets => 'Виджеты';
+
+  @override
+  String connectedTo(Object host) {
+    return 'Подключено: $host';
+  }
+
+  @override
+  String get disconnect => 'Отключить';
+
+  @override
+  String get forgetNetwork => 'Забыть ПК';
+
+  @override
+  String get waitingDesktopApproval => 'Ожидание подтверждения на ПК...';
+
+  @override
+  String get waitingDesktopApprovalDetail =>
+      'Подтвердите подключение\nна рабочем столе...';
+
+  @override
+  String get searchingNetwork => 'Поиск в сети...';
+
+  @override
+  String get notConnected => 'Не подключено';
+
+  @override
+  String get noHostsFound =>
+      'Устройства не найдены.\nУбедитесь, что сервер запущен, или подключитесь по QR / IP.';
+
+  @override
+  String get connect => 'Подключить';
+
+  @override
+  String get cancel => 'Отмена';
+
+  @override
+  String get scanQr => 'QR-код';
+
+  @override
+  String get manualConnect => 'Вручную IP';
+
+  @override
+  String get ipAddress => 'IP-адрес';
+
+  @override
+  String get wsPort => 'Порт WebSocket';
+
+  @override
+  String get udpPort => 'UDP порт';
+
+  @override
+  String get invalidQr => 'Неверный QR-код MotionBridge';
+
+  @override
+  String connectionRejected(Object reason) {
+    return 'Подключение отклонено: $reason';
+  }
+
+  @override
+  String get airMouseActive => 'Air Mouse активен';
+
+  @override
+  String get touchToActivate => 'Коснитесь и удерживайте';
+
+  @override
+  String get gyroNotAvailable => 'Гироскоп недоступен';
+
+  @override
+  String get leftClick => 'ЛКМ';
+
+  @override
+  String get rightClick => 'ПКМ';
+
+  @override
+  String get sendText => 'Отправить текст';
+
+  @override
+  String get typeTextHint => 'Введите текст для ПК...';
+
+  @override
+  String get send => 'Отправить';
+
+  @override
+  String get mute => 'Без звука';
+
+  @override
+  String get mutedLabel => 'БЕЗ ЗВУКА';
+
+  @override
+  String get permissions => 'Разрешения';
+
+  @override
+  String get microphonePermission => 'Микрофон (Диктовка)';
+
+  @override
+  String get cameraPermission => 'Камера (QR-сканер)';
+
+  @override
+  String get mediaAccessPermission => 'Доступ к медиа и уведомлениям';
+
+  @override
+  String get mediaAccessDescription =>
+      'Передача текущего трека и обложки на ПК';
+
+  @override
+  String get mediaAccessDialogTitle => 'Делиться данными о медиа?';
+
+  @override
+  String get mediaAccessDialogBody =>
+      'Чтобы показывать текущий трек и обложку на ПК, MotionBridge требуется доступ к уведомлениям Android.';
+
+  @override
+  String get grantPermission => 'Разрешить';
+
+  @override
+  String get later => 'Позже';
+
+  @override
+  String get granted => 'Разрешено';
+
+  @override
+  String get notGranted => 'Требуется';
+
+  @override
+  String get pressBackAgainToExit => 'Нажмите «Назад» ещё раз для выхода';
+
+  @override
+  String get nowPlaying => 'Играет';
 }

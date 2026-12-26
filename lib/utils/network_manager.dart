@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'device_telemetry_service.dart';
 
 enum NetworkConnectionState {
   disconnected,
@@ -22,8 +23,32 @@ class DiscoveredHost {
     required this.ip,
     required this.hostName,
     required this.dataPort,
-    this.wsPort = 44445, // default
+    this.wsPort = 44445,
     required this.lastSeen,
+  });
+}
+
+class DesktopStateSync {
+  final double? volume;
+  final bool? muted;
+  final double? brightness;
+  final bool? mediaActive;
+  final String? mediaTitle;
+  final String? mediaArtist;
+  final String? mediaAlbum;
+  final bool? mediaIsPlaying;
+  final String? mediaArtworkBase64;
+
+  const DesktopStateSync({
+    this.volume,
+    this.muted,
+    this.brightness,
+    this.mediaActive,
+    this.mediaTitle,
+    this.mediaArtist,
+    this.mediaAlbum,
+    this.mediaIsPlaying,
+    this.mediaArtworkBase64,
   });
 }
 
@@ -34,10 +59,7 @@ class NetworkManager {
     _loadPairedHosts();
   }
 
-  // List of sockets for sending UDP data and receiving 'discovery_ack' (localPort = 5000)
   final List<RawDatagramSocket> _senderSockets = [];
-
-  // Listening to host_announcement on multiple interfaces to support Hotspot
   final List<RawDatagramSocket> _discoverySockets = [];
 
   WebSocket? _webSocket;
@@ -53,6 +75,14 @@ class NetworkManager {
       StreamController<List<DiscoveredHost>>.broadcast();
   Stream<List<DiscoveredHost>> get discoveredHostsStream =>
       _discoveredHostsController.stream;
+
+  final StreamController<DesktopStateSync> _stateSyncController =
+      StreamController<DesktopStateSync>.broadcast();
+  Stream<DesktopStateSync> get stateSyncStream => _stateSyncController.stream;
+
+  final StreamController<String> _errorController =
+      StreamController<String>.broadcast();
+  Stream<String> get errorStream => _errorController.stream;
 
   NetworkConnectionState _currentState = NetworkConnectionState.disconnected;
   NetworkConnectionState get currentState => _currentState;
@@ -89,23 +119,33 @@ class NetworkManager {
   }
 
   Future<void> unpairHost() async {
+    if (_webSocket != null && _webSocket!.readyState == WebSocket.open) {
+      try {
+        _webSocket!.add(
+          jsonEncode({"type": "unpair_request", "device_id": deviceId}),
+        );
+      } catch (_) {}
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('last_paired_host');
+    await prefs.remove('paired_hosts');
     _lastPairedHostIp = null;
+    _pairedHostIps.clear();
     disconnect();
   }
 
   void sendPacket(Map<String, dynamic> data) {
     if (_currentState != NetworkConnectionState.connected ||
-        _activeHost == null ||
-        _senderSockets.isEmpty) {
+        _activeHost == null) {
       return;
     }
 
     try {
       final jsonString = jsonEncode(data);
-      String type = data['t'] ?? '';
+      final String type = data['t'] ?? '';
       if (type == 'C' ||
+          type == 'DOUBLE_CLICK' ||
+          type == 'TAP_4' ||
           type == 'DRAG_START' ||
           type == 'DRAG_END' ||
           type == 'SWIPE_3' ||
@@ -121,12 +161,19 @@ class NetworkManager {
           type == 'AM_SENS') {
         if (_webSocket != null && _webSocket!.readyState == WebSocket.open) {
           _webSocket!.add(jsonString);
-          if (kDebugMode) print("Sent via WebSocket: $jsonString");
+          if (kDebugMode) {
+            print("Sent via WebSocket: $jsonString");
+          }
         }
       } else {
-        if (kDebugMode) print("Sent via UDP: $jsonString");
+        if (_senderSockets.isEmpty) {
+          return;
+        }
+        if (kDebugMode) {
+          print("Sent via UDP: $jsonString");
+        }
         final bytes = utf8.encode(jsonString);
-        for (var socket in _senderSockets) {
+        for (final socket in _senderSockets) {
           socket.send(
             bytes,
             InternetAddress(_activeHost!.ip),
@@ -135,7 +182,9 @@ class NetworkManager {
         }
       }
     } catch (e) {
-      if (kDebugMode) print("Packet send error: $e");
+      if (kDebugMode) {
+        print("Packet send error: $e");
+      }
     }
   }
 
@@ -167,9 +216,75 @@ class NetworkManager {
     });
   }
 
+  void sendDeviceTelemetry(Map<String, dynamic> telemetry) {
+    if (_currentState != NetworkConnectionState.connected ||
+        _webSocket == null ||
+        _webSocket!.readyState != WebSocket.open) {
+      return;
+    }
+    try {
+      _webSocket!.add(
+        jsonEncode({"type": "device_telemetry", ...telemetry}),
+      );
+    } catch (_) {}
+  }
+
   void _setState(NetworkConnectionState state) {
     _currentState = state;
     _connectionStateController.add(state);
+  }
+
+  Future<void> _setupSenderSocket(InternetAddress address) async {
+    try {
+      final socket = await RawDatagramSocket.bind(
+        address,
+        localPort,
+        reuseAddress: true,
+        reusePort: Platform.isIOS || Platform.isMacOS,
+      );
+      socket.broadcastEnabled = true;
+      socket.listen((RawSocketEvent event) {
+        if (event == RawSocketEvent.read) {
+          final datagram = socket.receive();
+          if (datagram != null) {
+            final msg = utf8.decode(datagram.data);
+            _handleIncomingAck(msg, datagram.address);
+          }
+        }
+      });
+      _senderSockets.add(socket);
+    } catch (e) {
+      if (kDebugMode) {
+        print("Sender socket bind failed on ${address.address}: $e");
+      }
+    }
+  }
+
+  Future<void> _ensureSenderSocketsBound() async {
+    if (_senderSockets.isNotEmpty) return;
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLinkLocal: true,
+      );
+      if (interfaces.isEmpty) {
+        await _setupSenderSocket(InternetAddress.anyIPv4);
+        return;
+      }
+      bool bound = false;
+      for (final iface in interfaces) {
+        if (iface.name.contains('lo') && interfaces.length > 1) continue;
+        for (final addr in iface.addresses) {
+          await _setupSenderSocket(addr.address.isNotEmpty ? addr : InternetAddress.anyIPv4);
+          bound = true;
+        }
+      }
+      if (!bound) {
+        await _setupSenderSocket(InternetAddress.anyIPv4);
+      }
+    } catch (_) {
+      await _setupSenderSocket(InternetAddress.anyIPv4);
+    }
   }
 
   Future<void> startDiscovery({
@@ -185,43 +300,13 @@ class NetworkManager {
     _discoveredHostsController.add(List.from(_discoveredHosts));
 
     try {
-      // Helper to bind a sender socket (localPort)
-      void setupSenderSocket(InternetAddress address) async {
-        try {
-          final socket = await RawDatagramSocket.bind(
-            address,
-            localPort,
-            reuseAddress: true,
-            reusePort: Platform.isIOS || Platform.isMacOS,
-          );
-          socket.broadcastEnabled = true;
-          socket.listen((RawSocketEvent event) {
-            if (event == RawSocketEvent.read) {
-              final datagram = socket.receive();
-              if (datagram != null) {
-                final msg = utf8.decode(datagram.data);
-                _handleIncomingAck(msg, datagram.address);
-              }
-            }
-          });
-          _senderSockets.add(socket);
-        } catch (e) {
-          if (kDebugMode)
-            print("Sender socket bind failed on \${address.address}: \$e");
-        }
-      }
-
-      // Helper to bind a discovery socket (hostBroadcastPort)
-      void setupDiscoverySocket(InternetAddress address) async {
+      Future<void> setupDiscoverySocket(InternetAddress address) async {
         try {
           final socket = await RawDatagramSocket.bind(
             address,
             hostBroadcastPort,
             reuseAddress: true,
-            reusePort:
-                Platform.isIOS ||
-                Platform
-                    .isMacOS, // reusePort behaves better for broadcast receivers
+            reusePort: Platform.isIOS || Platform.isMacOS,
           );
           socket.broadcastEnabled = true;
           socket.listen((RawSocketEvent event) {
@@ -235,8 +320,9 @@ class NetworkManager {
           });
           _discoverySockets.add(socket);
         } catch (e) {
-          if (kDebugMode)
-            print("Discovery socket bind failed on \${address.address}: \$e");
+          if (kDebugMode) {
+            print("Discovery socket bind failed on ${address.address}: $e");
+          }
         }
       }
 
@@ -245,32 +331,27 @@ class NetworkManager {
         includeLinkLocal: true,
       );
 
-      // This is the critical fix for mobile Hotspot / Tethering networks
-      setupDiscoverySocket(InternetAddress.anyIPv4);
+      await setupDiscoverySocket(InternetAddress.anyIPv4);
 
       if (interfaces.isEmpty) {
-        setupSenderSocket(InternetAddress.anyIPv4);
+        await _setupSenderSocket(InternetAddress.anyIPv4);
       } else {
         bool senderBound = false;
-        for (var interface in interfaces) {
-          // Skip loopback (127.0.0.1) to avoid clutter, as the PC won't be there
+        for (final interface in interfaces) {
           if (interface.name.contains('lo') && interfaces.length > 1) continue;
 
-          for (var addr in interface.addresses) {
-            setupSenderSocket(addr);
-            // In Android sometimes broadcast packet listening also fails on anyIPv0 if hotspot is active.
-            // Bind listeners for interfaces as well.
-            setupDiscoverySocket(addr);
+          for (final addr in interface.addresses) {
+            await _setupSenderSocket(addr);
+            await setupDiscoverySocket(addr);
             senderBound = true;
           }
         }
 
         if (!senderBound) {
-          setupSenderSocket(InternetAddress.anyIPv4);
+          await _setupSenderSocket(InternetAddress.anyIPv4);
         }
       }
 
-      // Timer to clean up stale hosts that stopped broadcasting
       _staleHostTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         final now = DateTime.now();
         bool changed = false;
@@ -279,11 +360,14 @@ class NetworkManager {
           if (stale) changed = true;
           return stale;
         });
-        if (changed)
+        if (changed) {
           _discoveredHostsController.add(List.from(_discoveredHosts));
+        }
       });
     } catch (e) {
-      if (kDebugMode) print("Start discovery failed: $e");
+      if (kDebugMode) {
+        print("Start discovery failed: $e");
+      }
       stopDiscovery();
     }
   }
@@ -300,8 +384,6 @@ class NetworkManager {
           (h) => h.ip == senderIp.address,
         );
         if (existingIdx >= 0) {
-          _discoveredHosts[existingIdx].lastSeen = DateTime.now();
-          // Update ports and name in case they changed
           _discoveredHosts[existingIdx] = DiscoveredHost(
             ip: senderIp.address,
             hostName: hostName,
@@ -321,14 +403,13 @@ class NetworkManager {
           _discoveredHosts.add(newHost);
           _discoveredHostsController.add(List.from(_discoveredHosts));
 
-          // Auto-connect if it's the last paired host
           if (_currentState == NetworkConnectionState.discovering &&
               senderIp.address == _lastPairedHostIp) {
             connectToHost(newHost);
           }
         }
       }
-    } catch (e) {
+    } catch (_) {
       // Ignore parse errors from unknown packets
     }
   }
@@ -336,12 +417,93 @@ class NetworkManager {
   void _handleIncomingAck(String msg, InternetAddress senderIp) {
     try {
       final json = jsonDecode(msg);
-
       if (json['type'] == 'disconnect') {
         disconnect();
       }
     } catch (e) {
-      if (kDebugMode) print("Incoming ack error: $e");
+      if (kDebugMode) {
+        print("Incoming ack error: $e");
+      }
+    }
+  }
+
+  Future<void> connectManual({
+    required String ip,
+    String hostName = 'Desktop',
+    int dataPort = 44444,
+    int wsPort = 44445,
+  }) async {
+    await _ensureSenderSocketsBound();
+    final host = DiscoveredHost(
+      ip: ip.trim(),
+      hostName: hostName,
+      dataPort: dataPort,
+      wsPort: wsPort,
+      lastSeen: DateTime.now(),
+    );
+    connectToHost(host);
+  }
+
+  /// Parses QR payload emitted by motionbridge-desktop:
+  /// {"type":"motionbridge_qr","host_name":"...","ips":["..."],"data_port":44444,"ws_port":44445}
+  Future<bool> connectFromQrPayload(String raw) async {
+    try {
+      final decoded = jsonDecode(raw.trim());
+      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded['type'] != 'motionbridge_qr') return false;
+
+      final String hostName = (decoded['host_name'] as String?) ?? 'Desktop';
+      final int dataPort = (decoded['data_port'] as num?)?.toInt() ?? 44444;
+      final int wsPort = (decoded['ws_port'] as num?)?.toInt() ?? 44445;
+
+      final List<String> candidateIps = [];
+      if (decoded['ips'] is List) {
+        for (final entry in decoded['ips']) {
+          if (entry is String && entry.trim().isNotEmpty) {
+            candidateIps.add(entry.trim());
+          }
+        }
+      } else if (decoded['ip'] is String) {
+        candidateIps.add((decoded['ip'] as String).trim());
+      }
+
+      if (candidateIps.isEmpty) return false;
+
+      // Probe all candidate IPs concurrently to avoid sequential timeout delays
+      final probeResults = await Future.wait(
+        candidateIps.map((ip) async {
+          try {
+            final probe = await Socket.connect(
+              ip,
+              wsPort,
+              timeout: const Duration(milliseconds: 1000),
+            );
+            await probe.close();
+            return ip;
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+
+      final String? reachableIp = probeResults.firstWhere(
+        (ip) => ip != null,
+        orElse: () => null,
+      );
+      if (reachableIp == null) {
+        _errorController.add('Host unreachable (${candidateIps.first}:$wsPort)');
+        return false;
+      }
+
+      await connectManual(
+        ip: reachableIp,
+        hostName: hostName,
+        dataPort: dataPort,
+        wsPort: wsPort,
+      );
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -358,18 +520,24 @@ class NetworkManager {
   }
 
   Future<void> _connectWebSocket(String ip, int port) async {
+    await _ensureSenderSocketsBound();
     try {
       final wsUrl = 'ws://$ip:$port';
       _webSocket = await WebSocket.connect(
         wsUrl,
       ).timeout(const Duration(seconds: 5));
 
-      // 1. Send Connection Request immediately
+      final initialTelemetry = await DeviceTelemetryService.collectSnapshot(
+        deviceId: deviceId,
+        includeClipboard: false,
+      );
+
       _webSocket!.add(
         jsonEncode({
           "type": "connection_request",
           "device_id": deviceId,
           "device_name": deviceName,
+          "telemetry": initialTelemetry,
         }),
       );
 
@@ -377,13 +545,18 @@ class NetworkManager {
         (message) {
           try {
             final json = jsonDecode(message);
-            if (json['type'] == 'connection_rejected') {
-              if (kDebugMode) print("Connection rejected: \${json['reason']}");
+            final type = json['type'];
+            if (type == 'connection_rejected') {
+              final reason = (json['reason'] as String?) ?? 'Declined';
+              _errorController.add(reason);
               disconnect();
-            } else if (json['type'] == 'connection_accepted') {
+            } else if (type == 'pairing_failed') {
+              final reason = (json['reason'] as String?) ?? 'Pairing failed';
+              _errorController.add(reason);
+              disconnect();
+            } else if (type == 'connection_accepted') {
               final String? pairingCode = json['pairing_code'];
               if (pairingCode != null) {
-                // 2. Send Pairing Request with code immediately
                 _webSocket!.add(
                   jsonEncode({
                     "type": "pairing_request",
@@ -392,25 +565,56 @@ class NetworkManager {
                   }),
                 );
               }
-            } else if (json['type'] == 'pairing_success') {
-              // 3. Pairing Successful, we are connected!
+            } else if (type == 'pairing_success') {
               _savePairedHost(ip);
               _setState(NetworkConnectionState.connected);
-            } else if (json['type'] == 'disconnect') {
+              unawaited(DeviceTelemetryService.pushTelemetryNow());
+            } else if (type == 'state_sync') {
+              _stateSyncController.add(
+                DesktopStateSync(
+                  volume: (json['volume'] as num?)?.toDouble(),
+                  muted: json['muted'] as bool?,
+                  brightness: (json['brightness'] as num?)?.toDouble(),
+                  mediaActive: json['media_active'] as bool?,
+                  mediaTitle: json['media_title'] as String?,
+                  mediaArtist: json['media_artist'] as String?,
+                  mediaAlbum: json['media_album'] as String?,
+                  mediaIsPlaying: json['media_is_playing'] as bool?,
+                  mediaArtworkBase64: json['media_artwork_base64'] as String?,
+                ),
+              );
+            } else if (type == 'phone_media') {
+              final action = json['action'] as String?;
+              if (action != null) {
+                unawaited(DeviceTelemetryService.handlePhoneMediaCommand(action));
+              }
+            } else if (type == 'phone_volume') {
+              final vol = (json['volume'] as num?)?.toInt();
+              final mute = json['mute'] as bool?;
+              unawaited(
+                DeviceTelemetryService.handlePhoneVolumeCommand(
+                  volume: vol,
+                  mute: mute,
+                ),
+              );
+            } else if (type == 'disconnect') {
               disconnect();
             }
-          } catch (e) {
+          } catch (_) {
             // Ignore parse errors
           }
         },
         onDone: () => _handleWsDisconnect(),
-        onError: (e) => _handleWsDisconnect(),
+        onError: (_) => _handleWsDisconnect(),
       );
 
       _reconnectTimer?.cancel();
     } catch (e) {
-      if (kDebugMode) print("WebSocket connection failed: $e");
-      _handleWsDisconnect();
+      if (kDebugMode) {
+        print("WebSocket connection failed: $e");
+      }
+      _errorController.add('Connection failed ($ip:$port)');
+      disconnect();
     }
   }
 
@@ -426,7 +630,7 @@ class NetworkManager {
       _reconnectTimer?.cancel();
       _reconnectTimer = Timer(const Duration(seconds: 3), () {
         if (_activeHost != null) {
-          connectToHost(_activeHost!); // Re-send pairing request
+          connectToHost(_activeHost!);
         }
       });
     }
@@ -437,12 +641,10 @@ class NetworkManager {
     _webSocket?.close();
     _webSocket = null;
     _reconnectTimer?.cancel();
-    _discoveredHosts.clear(); // Clear list so we see fresh hosts
+    _discoveredHosts.clear();
     _discoveredHostsController.add([]);
 
-    _setState(
-      NetworkConnectionState.discovering,
-    ); // Fallback to discovery when manually disconnected
+    _setState(NetworkConnectionState.discovering);
   }
 
   void stopDiscovery() {

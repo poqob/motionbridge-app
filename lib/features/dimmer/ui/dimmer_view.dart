@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:motion_bridge/l10n/app_localizations.dart';
-import 'package:motion_bridge/constants/app_styles.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:rxdart/rxdart.dart';
 import '../../../utils/network_manager.dart';
@@ -29,6 +28,7 @@ final dimmerProvider = NotifierProvider<DimmerNotifier, DimmerState>(() {
 
 class DimmerNotifier extends Notifier<DimmerState> {
   StreamSubscription<double>? _brightnessSubscription;
+  StreamSubscription<DesktopStateSync>? _syncSubscription;
   final _brightnessSubject = PublishSubject<double>();
 
   @override
@@ -42,8 +42,16 @@ class DimmerNotifier extends Notifier<DimmerState> {
       }
     });
 
+    _syncSubscription?.cancel();
+    _syncSubscription = NetworkManager().stateSyncStream.listen((sync) {
+      if (sync.brightness != null && !state.isAuto) {
+        state = state.copyWith(value: sync.brightness!.clamp(0.0, 1.0));
+      }
+    });
+
     ref.onDispose(() {
       _brightnessSubscription?.cancel();
+      _syncSubscription?.cancel();
       _brightnessSubject.close();
     });
 

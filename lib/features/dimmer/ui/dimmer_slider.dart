@@ -6,76 +6,111 @@ import 'dimmer_view.dart';
 class DimmerSlider extends ConsumerWidget {
   final double width;
   final double height;
+  final Axis axis;
 
-  const DimmerSlider({super.key, this.width = 120, required this.height});
+  const DimmerSlider({
+    super.key,
+    this.width = 120,
+    required this.height,
+    this.axis = Axis.vertical,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dimmerProvider);
     final notifier = ref.read(dimmerProvider.notifier);
     final theme = Theme.of(context);
+    final isHorizontal = axis == Axis.horizontal;
+    final pct = (state.value * 100).toInt();
+
+    final sliderWidget = SliderTheme(
+      data: SliderThemeData(
+        trackHeight: isHorizontal ? height : width,
+        activeTrackColor: theme.colorScheme.secondary.withValues(alpha: 0.55),
+        inactiveTrackColor: Colors.transparent,
+        thumbColor: theme.colorScheme.primary,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 0),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
+        trackShape: _CustomTrackShape(),
+        padding: EdgeInsets.zero,
+      ),
+      child: Slider(
+        value: state.value,
+        onChanged: notifier.updateDimmer,
+      ),
+    );
 
     return SizedBox(
       width: width,
       height: height,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(isHorizontal ? 22 : 32),
         child: BackdropFilter(
           filter: AppStyles.backdropFilter,
           child: Container(
             decoration: AppStyles.glassDecoration(context),
             child: Stack(
+              alignment: Alignment.center,
               children: [
-                RotatedBox(
-                  quarterTurns: 3,
-                  child: SliderTheme(
-                    data: SliderThemeData(
-                      trackHeight: width,
-                      activeTrackColor: theme.colorScheme.secondary.withValues(
-                        alpha: 0.5,
-                      ),
-                      inactiveTrackColor: Colors.transparent,
-                      thumbColor: theme.colorScheme.primary,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 0,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 0,
-                      ),
-                      trackShape: _CustomTrackShape(),
-                    ),
-                    child: Slider(
-                      value: state.value,
-                      onChanged: notifier.updateDimmer,
-                    ),
-                  ),
-                ),
-                // Ortada sayıyı gösteren metin ve ikon
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 24.0),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.light_mode_rounded,
-                          color: Colors.white,
-                          size: width * 0.4,
+                if (isHorizontal)
+                  Positioned.fill(child: sliderWidget)
+                else
+                  RotatedBox(quarterTurns: 3, child: sliderWidget),
+                if (isHorizontal)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.light_mode_rounded,
+                              color: theme.colorScheme.onSurface,
+                              size: 22,
+                            ),
+                            Text(
+                              '$pct%',
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurface,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${(state.value * 100).toInt()}',
-                          style: TextStyle(
+                      ),
+                    ),
+                  )
+                else
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        bottom: height < 180 ? 14.0 : 24.0,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.light_mode_rounded,
                             color: Colors.white,
-                            fontSize: width * 0.3,
-                            fontWeight: FontWeight.bold,
+                            size: width * 0.38,
                           ),
-                        ),
-                      ],
+                          SizedBox(height: height < 180 ? 4 : 8),
+                          Text(
+                            '$pct',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: width * 0.28,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

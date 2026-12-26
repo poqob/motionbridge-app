@@ -4,23 +4,11 @@ import '../../../utils/network_manager.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../air_mouse/logic/air_mouse_provider.dart';
 
-DeviceOrientation _getOrientation(BuildContext context) {
-  final orientation = MediaQuery.orientationOf(context);
-  if (orientation == Orientation.landscape) {
-    final isLandscapeLeft =
-        MediaQuery.of(context).size.width >
-            MediaQuery.of(context).size.height &&
-        MediaQuery.of(context).viewPadding.left >
-            MediaQuery.of(context).viewPadding.right;
-    return isLandscapeLeft
-        ? DeviceOrientation.landscapeLeft
-        : DeviceOrientation.landscapeRight;
-  }
-  return DeviceOrientation.portrait;
-}
-
 class WidgetsSection extends ConsumerWidget {
-  const WidgetsSection({super.key});
+  final double width;
+  final double? maxHeight;
+
+  const WidgetsSection({super.key, this.width = 120, this.maxHeight});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -28,14 +16,16 @@ class WidgetsSection extends ConsumerWidget {
     final theme = Theme.of(context);
     final airMouseState = ref.watch(airMouseProvider);
     final isAirMouseOn = airMouseState.isClutchEngaged;
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
 
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.75,
+        maxHeight: maxHeight ?? MediaQuery.of(context).size.height * 0.75,
       ),
       child: Container(
-        width: 120, // Fixed width for widgets section
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        width: width,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(24),
@@ -44,9 +34,8 @@ class WidgetsSection extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Header
             Text(
-              l10n.widgets, // Added "widgets" in arb file
+              l10n.widgets,
               style: theme.textTheme.labelMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.bold,
@@ -54,7 +43,7 @@ class WidgetsSection extends ConsumerWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Flexible(
               child: SingleChildScrollView(
                 child: Column(
@@ -68,14 +57,14 @@ class WidgetsSection extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(16),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () {
+                        onTap: () async {
                           final notifier = ref.read(airMouseProvider.notifier);
                           if (isAirMouseOn) {
                             notifier.releaseClutch();
                             notifier.sendModeDisabled();
                           } else {
-                            notifier.updateOrientation(
-                              _getOrientation(context),
+                            await notifier.syncDeviceOrientation(
+                              isLandscape: isLandscape,
                             );
                             notifier.sendModeEnabled();
                             notifier.engageClutch();
@@ -83,18 +72,18 @@ class WidgetsSection extends ConsumerWidget {
                         },
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.air_rounded,
-                                size: 32,
+                                size: 28,
                                 color: isAirMouseOn
                                     ? theme.colorScheme.onPrimaryContainer
                                     : theme.colorScheme.onSecondaryContainer,
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
                               Text(
                                 l10n.airMouse,
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -110,7 +99,7 @@ class WidgetsSection extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     // Lock Button
                     Material(
                       color: theme.colorScheme.secondaryContainer,
@@ -122,16 +111,16 @@ class WidgetsSection extends ConsumerWidget {
                         },
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.lock_rounded,
-                                size: 32,
+                                size: 28,
                                 color: theme.colorScheme.onSecondaryContainer,
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
                               Text(
                                 l10n.lockScreen,
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -145,7 +134,7 @@ class WidgetsSection extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     // Power Off Button
                     Material(
                       color: theme.colorScheme.errorContainer,
@@ -157,16 +146,16 @@ class WidgetsSection extends ConsumerWidget {
                         },
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.power_settings_new_rounded,
-                                size: 32,
+                                size: 28,
                                 color: theme.colorScheme.onErrorContainer,
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
                               Text(
                                 l10n.powerOff,
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -180,7 +169,7 @@ class WidgetsSection extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     // Reboot Button
                     Material(
                       color: theme.colorScheme.tertiaryContainer,
@@ -192,16 +181,16 @@ class WidgetsSection extends ConsumerWidget {
                         },
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.restart_alt_rounded,
-                                size: 32,
+                                size: 28,
                                 color: theme.colorScheme.onTertiaryContainer,
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
                               Text(
                                 l10n.reboot,
                                 style: theme.textTheme.labelSmall?.copyWith(

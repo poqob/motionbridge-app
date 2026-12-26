@@ -1,18 +1,90 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:motion_bridge/l10n/app_localizations.dart';
+import 'package:motion_bridge/utils/device_telemetry_service.dart';
 import '../logic/settings_provider.dart';
 import 'speech_engine_selector.dart';
 import 'trackpad_background_selector.dart';
 import 'about_view.dart';
+import '../../air_mouse/logic/air_mouse_provider.dart';
 import '../../air_mouse/ui/air_mouse_view.dart';
 
-class SettingsView extends ConsumerWidget {
+class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends ConsumerState<SettingsView>
+    with WidgetsBindingObserver {
+  bool _micGranted = false;
+  bool _cameraGranted = false;
+  bool _mediaAccessGranted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+    }
+  }
+
+  Future<void> _refreshPermissions() async {
+    try {
+      final mic = await Permission.microphone.isGranted;
+      final cam = await Permission.camera.isGranted;
+      final media = await DeviceTelemetryService.isMediaAccessGranted();
+      if (!mounted) return;
+      setState(() {
+        _micGranted = mic;
+        _cameraGranted = cam;
+        _mediaAccessGranted = media;
+      });
+    } catch (_) {}
+  }
+
+  Widget _permissionStatusChip(
+    BuildContext context,
+    bool granted,
+    AppLocalizations loc,
+  ) {
+    final color = granted ? const Color(0xFF30D158) : Colors.amber;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        granted ? loc.granted : loc.notGranted,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final theme = Theme.of(context);
@@ -213,6 +285,71 @@ class SettingsView extends ConsumerWidget {
               const SizedBox(height: 16),
               const SpeechEngineSelector(),
 
+              const SizedBox(height: 24),
+              const Divider(),
+              const SizedBox(height: 16),
+              Text(
+                loc.permissions,
+                style: TextStyle(
+                  color: theme.colorScheme.onSurface,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.mic_rounded),
+                title: Text(
+                  loc.microphonePermission,
+                  style: TextStyle(color: theme.colorScheme.onSurface),
+                ),
+                trailing: _permissionStatusChip(context, _micGranted, loc),
+                onTap: () async {
+                  final status = await Permission.microphone.request();
+                  if (status.isPermanentlyDenied) {
+                    await openAppSettings();
+                  }
+                  await _refreshPermissions();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.camera_alt_rounded),
+                title: Text(
+                  loc.cameraPermission,
+                  style: TextStyle(color: theme.colorScheme.onSurface),
+                ),
+                trailing: _permissionStatusChip(context, _cameraGranted, loc),
+                onTap: () async {
+                  final status = await Permission.camera.request();
+                  if (status.isPermanentlyDenied) {
+                    await openAppSettings();
+                  }
+                  await _refreshPermissions();
+                },
+              ),
+              if (Platform.isAndroid)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.music_note_rounded),
+                  title: Text(
+                    loc.mediaAccessPermission,
+                    style: TextStyle(color: theme.colorScheme.onSurface),
+                  ),
+                  subtitle: Text(
+                    loc.mediaAccessDescription,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  trailing: _permissionStatusChip(
+                    context,
+                    _mediaAccessGranted,
+                    loc,
+                  ),
+                  onTap: () async {
+                    await DeviceTelemetryService.openNotificationListenerSettings();
+                  },
+                ),
+
               const SizedBox(height: 16),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -292,6 +429,9 @@ class SettingsView extends ConsumerWidget {
                       label: state.airMouseSensitivity.toStringAsFixed(1),
                       onChanged: (value) {
                         notifier.setAirMouseSensitivity(value);
+                        ref
+                            .read(airMouseProvider.notifier)
+                            .sendSensitivity(value);
                       },
                     ),
                   ),

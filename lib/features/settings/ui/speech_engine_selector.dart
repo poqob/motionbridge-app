@@ -5,7 +5,7 @@ import '../../../utils/dictation_channel.dart';
 import '../logic/settings_provider.dart';
 
 class SpeechEngineSelector extends ConsumerWidget {
-  const SpeechEngineSelector({Key? key}) : super(key: key);
+  const SpeechEngineSelector({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,20 +53,18 @@ class SpeechEngineSelector extends ConsumerWidget {
                       Navigator.pop(ctx);
                     },
                   ),
-                  ...engines
-                      .map(
-                        (e) => ListTile(
-                          title: Text(e['name'] ?? ""),
-                          subtitle: Text(e['packageName'] ?? ""),
-                          onTap: () {
-                            ref
-                                .read(settingsProvider.notifier)
-                                .setSpeechEnginePackage(e['packageName']!);
-                            Navigator.pop(ctx);
-                          },
-                        ),
-                      )
-                      .toList(),
+                  ...engines.map(
+                    (e) => ListTile(
+                      title: Text(e['name'] ?? ""),
+                      subtitle: Text(e['packageName'] ?? ""),
+                      onTap: () {
+                        ref
+                            .read(settingsProvider.notifier)
+                            .setSpeechEnginePackage(e['packageName']!);
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                  ),
                 ],
               ),
             );

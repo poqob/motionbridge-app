@@ -33,9 +33,59 @@
   "powerOff": "Power off",
   "reboot": "Reboot",
   "widgets": "Widgets",
+  "connectedTo": "Connected: {host}",
+  "disconnect": "Disconnect",
+  "forgetNetwork": "Forget Host",
+  "waitingDesktopApproval": "Waiting for Desktop Approval...",
+  "waitingDesktopApprovalDetail": "Waiting for approval on\ndesktop application...",
+  "searchingNetwork": "Searching Network...",
+  "notConnected": "Not Connected",
+  "noHostsFound": "No devices found on network.\nEnsure desktop app is running or connect via QR / IP.",
+  "connect": "Connect",
+  "cancel": "Cancel",
+  "scanQr": "Scan QR",
+  "manualConnect": "Manual IP",
+  "ipAddress": "IP Address",
+  "wsPort": "WebSocket Port",
+  "udpPort": "UDP Data Port",
+  "invalidQr": "Invalid MotionBridge QR code",
+  "connectionRejected": "Connection rejected: {reason}",
+  "airMouseActive": "Air Mouse Active",
+  "touchToActivate": "Touch & hold to activate",
+  "gyroNotAvailable": "Gyroscope not available",
+  "leftClick": "Left Click",
+  "rightClick": "Right Click",
+  "sendText": "Send Text",
+  "typeTextHint": "Type text to send to desktop...",
+  "send": "Send",
+  "mute": "Mute",
+  "mutedLabel": "MUTED",
+  "permissions": "Permissions",
+  "microphonePermission": "Microphone (Dictation)",
+  "cameraPermission": "Camera (QR Scanner)",
+  "mediaAccessPermission": "Media & Notification Access",
+  "mediaAccessDescription": "Share currently playing track and cover art with desktop",
+  "mediaAccessDialogTitle": "Share Playing Media?",
+  "mediaAccessDialogBody": "To display the currently playing song and cover art on your desktop, MotionBridge needs Android Notification Access permission.",
+  "grantPermission": "Grant Permission",
+  "later": "Later",
+  "granted": "Granted",
+  "notGranted": "Required",
+  "pressBackAgainToExit": "Press back again to exit",
+  "nowPlaying": "Playing",
   "@version": {
     "placeholders": {
       "version": {}
+    }
+  },
+  "@connectedTo": {
+    "placeholders": {
+      "host": {}
+    }
+  },
+  "@connectionRejected": {
+    "placeholders": {
+      "reason": {}
     }
   }
 }

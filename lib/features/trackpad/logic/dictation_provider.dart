@@ -5,6 +5,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../settings/logic/settings_provider.dart';
 import '../../../utils/network_manager.dart';
+import '../../../utils/device_telemetry_service.dart';
 import '../../../utils/dictation_channel.dart';
 
 class DictationState {
@@ -38,6 +39,7 @@ class DictationState {
 class DictationNotifier extends Notifier<DictationState> {
   final SpeechToText _speechToText = SpeechToText();
   StreamSubscription? _androidDictationSubscription;
+  List<String> _sentWords = [];
 
   @override
   DictationState build() {
@@ -47,15 +49,30 @@ class DictationNotifier extends Notifier<DictationState> {
       _androidDictationSubscription = DictationChannel.listenEvents().listen((
         event,
       ) {
-        if (event['status'] == 'partial' || event['status'] == 'final') {
-          final text = event['text'] as String;
+        final status = event['status'];
+        if (status == 'partial') {
+          final text = (event['text'] as String?) ?? '';
           state = state.copyWith(lastWords: text);
-          if (event['status'] == 'final') {
-            NetworkManager().sendDictation(text);
-            state = state.copyWith(isListening: false);
-          }
-        } else if (event['status'] == 'error') {
+          DeviceTelemetryService.updateLiveInteraction(
+            dictationText: text,
+            pushNow: true,
+          );
+          _streamCompletedWords(text);
+        } else if (status == 'final') {
+          final text = (event['text'] as String?) ?? '';
+          state = state.copyWith(lastWords: text, isListening: false);
+          DeviceTelemetryService.updateLiveInteraction(
+            dictationText: '',
+            pushNow: true,
+          );
+          _flushFinalWords(text);
+        } else if (status == 'error') {
+          _sentWords = [];
           state = state.copyWith(isListening: false);
+          DeviceTelemetryService.updateLiveInteraction(
+            dictationText: '',
+            pushNow: true,
+          );
         }
       });
     }
@@ -65,6 +82,44 @@ class DictationNotifier extends Notifier<DictationState> {
     });
 
     return DictationState();
+  }
+
+  List<String> _tokenize(String text) {
+    return text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+  }
+
+  /// Streams stabilized words (all words preceding the currently spoken trailing word).
+  void _streamCompletedWords(String text) {
+    final words = _tokenize(text);
+    if (words.length <= 1) return;
+
+    final completedCount = words.length - 1;
+    if (completedCount > _sentWords.length) {
+      final newChunk = words.sublist(_sentWords.length, completedCount).join(' ');
+      if (newChunk.isNotEmpty) {
+        NetworkManager().sendDictation(newChunk);
+      }
+      _sentWords = words.sublist(0, completedCount);
+    }
+  }
+
+  void _flushFinalWords(String text) {
+    final words = _tokenize(text);
+    if (words.isNotEmpty) {
+      if (words.length > _sentWords.length) {
+        final remaining = words.sublist(_sentWords.length).join(' ');
+        if (remaining.isNotEmpty) {
+          NetworkManager().sendDictation(remaining);
+        }
+      } else if (_sentWords.isEmpty) {
+        NetworkManager().sendDictation(text.trim());
+      }
+    }
+    _sentWords = [];
   }
 
   Future<void> _initSpeech() async {
@@ -99,6 +154,7 @@ class DictationNotifier extends Notifier<DictationState> {
       if (!state.hasPermission) return;
     }
 
+    _sentWords = [];
     final localeId = ref.read(settingsProvider).languageCode;
 
     if (Platform.isAndroid) {
@@ -115,14 +171,16 @@ class DictationNotifier extends Notifier<DictationState> {
         onResult: (result) {
           state = state.copyWith(lastWords: result.recognizedWords);
           if (result.finalResult) {
-            NetworkManager().sendDictation(result.recognizedWords);
+            _flushFinalWords(result.recognizedWords);
             state = state.copyWith(isListening: false);
+          } else {
+            _streamCompletedWords(result.recognizedWords);
           }
         },
         localeId: localeId.isNotEmpty ? localeId : null,
-        listenMode: ListenMode.dictation,
+        listenOptions: SpeechListenOptions(listenMode: ListenMode.dictation),
       );
-      state = state.copyWith(isListening: true);
+      state = state.copyWith(isListening: true, lastWords: '');
     }
   }
 

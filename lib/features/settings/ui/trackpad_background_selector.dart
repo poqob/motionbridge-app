@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/settings_provider.dart';
 
 class TrackpadBackgroundSelector extends ConsumerWidget {
-  const TrackpadBackgroundSelector({Key? key}) : super(key: key);
+  const TrackpadBackgroundSelector({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

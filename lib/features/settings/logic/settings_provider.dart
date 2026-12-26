@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../utils/device_telemetry_service.dart';
+import '../../../utils/network_manager.dart';
 
 class SettingsState {
   final int maxFps;
@@ -116,6 +119,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       (e) => e.index == themeIndex,
       orElse: () => ThemeMode.system,
     );
+    NetworkManager().deviceName = deviceName;
+    NetworkManager().deviceId = deviceId;
     state = state.copyWith(
       maxFps: fps,
       themeMode: mode,
@@ -140,8 +145,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   void setDeviceName(String name) {
-    state = state.copyWith(deviceName: name);
-    _prefs?.setString('deviceName', name);
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    state = state.copyWith(deviceName: trimmed);
+    _prefs?.setString('deviceName', trimmed);
+    NetworkManager().deviceName = trimmed;
+    unawaited(DeviceTelemetryService.pushTelemetryNow());
   }
 
   void setLanguageCode(String code) {
